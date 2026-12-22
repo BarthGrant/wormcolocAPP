@@ -37,8 +37,10 @@ from .common import (Bridge, Callout, Collapsible, DropZone, StepCard, Thumbnail
 STACK_EXTS = (".nd", ".stk", ".tif", ".tiff", ".nd2", ".czi", ".lif")
 PSF_CHOICES = [("session", "session PSF (file)"), ("theoretical", "theoretical (from optics)"),
                ("blind", "blind, each stack")]
-Z_CHOICES = [("stack", "every slice (3-D)"), ("slice", "one slice (chosen for each image)"),
-             ("max", "maximum projection")]
+Z_CHOICES = [("stack", "every slice (3-D)"),
+             ("slice", "one slice of each stack (chosen for each image)"),
+             ("max", "maximum projection"),
+             ("plane", "single-plane images (one slice per file, no deconvolution)")]
 Z_OLD = {"each": "slice", "sum": "max"}
 CUSTOM = "custom (see Advanced settings)"
 NUMBER_FIELDS_ZERO_IS_FILE = ("pixel_size_um", "z_step_um")
@@ -118,6 +120,9 @@ class MainWindow(QMainWindow):
         self._save_timer.setSingleShot(True)
         self._save_timer.timeout.connect(self._save_now)
         self._loading = False
+        if self._z_key() == "plane":            # saved choice: grey out Deconvolve
+            self._z_changed()
+            self._decon_before_plane = True
         self._fill_table()
         self._validate()
         geo = self.settings.get("qt_geometry")
@@ -314,8 +319,10 @@ class MainWindow(QMainWindow):
                                 "a projection overlays puncta from different depths and inflates "
                                 "colocalization. One slice: the review window opens on the "
                                 "sharpest slice, with a slider to choose another. Maximum "
-                                "projection: for comparison with earlier 2-D analyses.")
-        self.z_combo.currentIndexChanged.connect(lambda _=None: self._changed(""))
+                                "projection: for comparison with earlier 2-D analyses. Single-plane images: each file "
+                                "(or each channel of a file) is one optical section, measured as "
+                                "it is, without deconvolution.")
+        self.z_combo.currentIndexChanged.connect(lambda _=None: self._z_changed())
         self.auto_cb = QCheckBox("start each outline from an automatic outline of the cell body "
                                  "(you check and correct it)")
         self.auto_cb.setChecked(bool(d.get("auto_outline", False)))
@@ -526,6 +533,22 @@ class MainWindow(QMainWindow):
         from ..params import microscope_for
         for k, mc in ((1, self.micro_combo), (2, self.micro2_combo)):
             mc.setCurrentText(microscope_for(self._optics_values(k)) or CUSTOM)
+
+    def _z_changed(self):
+        """Single-plane images are never deconvolved: the Deconvolve box is turned off
+        (and restored when another choice is made)."""
+        plane = self._z_key() == "plane"
+        if plane and self.decon_cb.isEnabled():
+            self._decon_before_plane = self.decon_cb.isChecked()
+            self.decon_cb.setChecked(False)
+            self.decon_cb.setEnabled(False)
+            self.decon_cb.setToolTip("Single-plane images are measured without deconvolution "
+                                     "(deconvolution needs a z-stack).")
+        elif not plane and not self.decon_cb.isEnabled():
+            self.decon_cb.setEnabled(True)
+            self.decon_cb.setChecked(getattr(self, "_decon_before_plane", True))
+            self.decon_cb.setToolTip("")
+        self._changed("")
 
     def params(self) -> Params:
         d = Params().to_dict()
@@ -964,8 +987,12 @@ class MainWindow(QMainWindow):
                 problems.append("pixel size not in the file: enter it in step 2")
             if decon and st.n_z > 1 and not st.z_step_um and not dz_fb:
                 problems.append("z step not in the file: enter it in step 2")
-            if decon and st.n_z == 1:
-                notes.append("single plane: 2-D deconvolution")
+            plane = self._z_key() == "plane"
+            if plane and st.n_z > 1:
+                problems.append(f"a stack of {st.n_z} slices: for single-plane images give one "
+                                f"slice per file, or choose 'one slice of each stack' in step 3")
+            elif st.n_z == 1 and not plane:
+                notes.append("single plane: measured without deconvolution")
             nd_dir = os.path.dirname(os.path.abspath(u.source))
             elsewhere = {os.path.dirname(os.path.abspath(s.path)) for s in u.channels.values()}
             if u.source.lower().endswith(".nd") and elsewhere != {nd_dir}:
