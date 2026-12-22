@@ -1,6 +1,6 @@
 # wormcolocAPP
 
-Version 1.0.0
+Version 1.1.0
 
 Measures **colocalization of two fluorescent markers** in *C. elegans* tissues
 (intestine, coelomocytes, hypodermis, ALM neurons, ...) from spinning-disk z-stacks
@@ -19,8 +19,9 @@ that you check), and colocalization is measured inside the outline:
   overlap the other channel's puncta is reported, with Manders' M1/M2 computed from
   those puncta.
 
-Measurements are made on the **whole 3D stack** (default), on **one slice**, or on a
-**maximum projection**. Optionally a **DAPI channel** marks autofluorescent gut
+Measurements are made on the **whole 3D stack** (default), on **one slice** of each
+deconvolved stack, on a **maximum projection**, or on **single-plane images** given one
+slice per file, which are not deconvolved. Optionally a **DAPI channel** marks autofluorescent gut
 granules, which are then left out.
 
 It is built on wormendosomeAPP 1.6.0 and shares its stack table, deconvolution, review
@@ -83,8 +84,9 @@ The main window is laid out in the order of the work, each step a card with a st
    otherwise be wrong. **Experiment presets** save every setting under a name (e.g.
    *FIRE-pHLy ALM*, *RAB-7 intestine*) and set them all again in one click; *Export* /
    *Import* share them as files.
-3. **Analysis** - deconvolution, what to measure on (whole 3D stack, one slice, or
-   maximum projection), and whether outlines start from an automatic outline. Optics,
+3. **Analysis** - deconvolution, what to measure on (whole 3D stack, one slice of each
+   stack, maximum projection, or single-plane images without deconvolution), and
+   whether outlines start from an automatic outline. Optics,
    wavelengths, iterations, puncta thresholds, puncta overlap and the Costes test
    settings are under *Advanced settings*. Rest the pointer on a setting for an explanation.
 4. **Run** - the line beside *Run analysis* says what must be fixed first, or that the
@@ -273,13 +275,20 @@ to force the CPU. The report records where each run was computed.
   slider ([ and ] step through the slices); the slice used is recorded in
   `per_animal.csv` (`measured_on`, e.g. "slice 8") and in `thresholds.csv`, so re-used
   outlines are measured on the same slice.
-* **maximum projection**: for comparison with older 2D analyses. The deconvolved stack is saved
+* **maximum projection**: for comparison with older 2D analyses.
+* **single-plane images** (new in 1.1.0): each file (or each channel of a file) is one
+  optical section, for example a plane exported from MetaMorph or FIJI. They are
+  measured as acquired, with the camera background subtracted and **no
+  deconvolution** (the *Deconvolve* box is greyed out; no z step is needed). Pair the
+  channels by name as for stacks (`Worm1_w1GFP.tif` + `Worm1_w2Red.tif`). A file that
+  is a stack is flagged in the table: for one slice of a stack, deconvolved, use *one
+  slice of each stack* instead. With any other choice, a single-plane image added
+  among stacks is also measured without deconvolution, and the table says so. The deconvolved stack is saved
 (32-bit, calibrated) in `deconvolved/`.
 
-**Single slices, no deconvolution**: untick *Deconvolution on* to analyse the images as
-recorded (camera background subtracted). Single-plane images (e.g. one plane exported
-from MetaMorph) can be added like stacks. Without deconvolution no z step is needed; enter the pixel
-size under *if not in the file* when the file does not record it.
+**No deconvolution**: untick *Deconvolve* to analyse stacks as recorded (camera
+background subtracted); no z step is needed then. Enter the pixel size under *if not in
+the file* when the file does not record it.
 
 ## Outlines and puncta
 

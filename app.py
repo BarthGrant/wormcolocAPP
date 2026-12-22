@@ -254,6 +254,27 @@ def run_selftest() -> int:
             rm = finish_image(pp, pm, roi_mask=outline)["row"]
             if not (rm["pearson_r"] == rm["pearson_r"] and rm["n_puncta_ch1"] > 0):
                 failures.append(f"measuring on '{mode}' failed")
+        # single-plane images (one slice per file): measured without deconvolution
+        sp = os.path.join(td, "single")
+        os.makedirs(sp)
+        for name, arr in (("S1_w1GFP.tif", gfp[16]), ("S1_w2Red.tif", red[16])):
+            with tifffile.TiffWriter(os.path.join(sp, name)) as tw:
+                tw.write(arr, description=desc(0), metadata=None)
+        su = find_units([os.path.join(sp, n) for n in os.listdir(sp)])[0]
+        pp_ = Params(**{**p.to_dict(), "z_projection": "plane", "dapi_channel": ""})
+        sprep = prepare_unit(su, pp_, (PSFProvider(pp_.for_channel(1)), PSFProvider(pp_.for_channel(2))))[0]
+        rs = finish_image(sprep, pp_, roi_mask=outline)["row"]
+        try:
+            prepare_unit(u, pp_, (PSFProvider(pp_.for_channel(1)), PSFProvider(pp_.for_channel(2))))
+            stack_refused = False
+        except ValueError:
+            stack_refused = True
+        print(f"  single-plane images   Pearson {rs['pearson_r']:.2f}, measured on "
+              f"'{rs['measured_on']}', deconvolution {rs['ch1_deconvolution']}; a stack given as "
+              f"single-plane {'refused' if stack_refused else 'NOT refused'}")
+        if not (rs["measured_on"] == "single-plane image" and rs["ch1_deconvolution"] == "none"
+                and rs["pearson_r"] > 0.1 and stack_refused):
+            failures.append("single-plane images not measured as they should be")
         from wormcoloc.report import write_report
         from wormcoloc.presets import save_preset, load_preset
         from wormcoloc.methods import methods_text
