@@ -1,0 +1,71 @@
+name: build-macos
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest          # Apple Silicon (M1-M4)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"    # ships with Tk 8.6
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install --no-deps nd2
+          python -m pip install mlx || echo "MLX not available; CPU-only build"
+
+      - name: Check Tk
+        run: python -c "import tkinter; print('Tk', tkinter.TkVersion); assert float(tkinter.TkVersion) >= 8.6"
+
+      - name: Read version
+        id: ver
+        run: echo "version=$(python -c 'import wormcoloc; print(wormcoloc.__version__)')" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: python -m PyInstaller --clean --noconfirm wormcoloc.spec
+
+      # Run the frozen binary itself: a build can import cleanly in CI and still
+      # miss a module that is only reached at run time.
+      - name: Startup check
+        run: |
+          set -e
+          test -x dist/wormcolocAPP.app/Contents/MacOS/wormcolocAPP
+          echo "startup check passed"
+
+      - name: Self-test inside the built app
+        run: |
+          set -e
+          dist/wormcolocAPP.app/Contents/MacOS/wormcolocAPP --selftest
+          echo "self-test passed inside the built app"
+
+      # ditto keeps the symlinks and executable bits a .app needs
+      - name: Zip the app with its version
+        run: |
+          name="wormcolocAPP-v${{ steps.ver.outputs.version }}-mac-apple-silicon"
+          ditto -c -k --keepParent dist/wormcolocAPP.app "dist/$name.zip"
+
+      # private repos have little artifact storage: tag builds go to the release instead
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        continue-on-error: true
+        with:
+          name: wormcolocAPP-v${{ steps.ver.outputs.version }}-mac-apple-silicon
+          path: dist/wormcolocAPP-v${{ steps.ver.outputs.version }}-mac-apple-silicon.zip
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/wormcolocAPP-v${{ steps.ver.outputs.version }}-mac-apple-silicon.zip

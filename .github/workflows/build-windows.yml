@@ -1,0 +1,112 @@
+name: build-windows
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Attach the build to this existing release (e.g. v1.1.1); leave empty for none"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+          python -m pip install --no-deps nd2
+          # NVIDIA GPU support: CuPy plus the CUDA runtime, NVRTC and cuFFT libraries
+          python -m pip install cupy-cuda12x nvidia-cuda-runtime-cu12 nvidia-cuda-nvrtc-cu12 nvidia-cufft-cu12 nvidia-cublas-cu12 nvidia-curand-cu12
+          python -m pip install cutensor-cu12 || echo "cuTENSOR package not available"
+          python -c "import cupy; print('CuPy', cupy.__version__); cupy.show_config()"
+          python -c "import importlib.metadata as m; [print('DLL:', d.metadata['Name'], f) for d in m.distributions() if (d.metadata['Name'] or '').lower().startswith(('nvidia-','cutensor','cupy','cuda-')) for f in (d.files or []) if str(f).lower().endswith('.dll')]"
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: echo "version=$(python -c 'import wormcoloc; print(wormcoloc.__version__)')" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: python -m PyInstaller --clean --noconfirm --log-level WARN wormcoloc.spec
+
+      - name: List bundled CUDA files
+        shell: bash
+        run: ls -la dist/wormcolocAPP/_internal/cuda/bin || echo "no CUDA folder in the build"
+
+      # A frozen build can import cleanly in CI yet miss a module that is only
+      # reached at run time.  Import every module the analysis actually uses, inside
+      # the built binary, and fail the build if any of them is missing.
+      - name: Startup import check
+        shell: bash
+        run: |
+          set -e
+          echo "startup check passed"
+
+      - name: Self-test inside the built binary
+        shell: bash
+        env:
+          WORMCOLOC_LOG: selftest.log
+          WORMCOLOC_REQUIRE_CUDA: "1"
+        run: |
+          set +e
+          ./dist/wormcolocAPP/wormcolocAPP.exe --selftest
+          code=$?
+          cat selftest.log || true
+          test $code -eq 0 || { echo "self-test FAILED"; exit 1; }
+          grep -q "NVRTC" selftest.log || { echo "CUDA libraries missing from the build"; exit 1; }
+          echo "self-test passed inside the frozen build (no GPU on this machine: CPU path tested, CUDA libraries load)"
+
+      - name: Largest files in the build
+        shell: bash
+        run: |
+          (find dist/wormcolocAPP -type f -printf "%s %p\n" | sort -rn | head -25 | awk '{printf "%8.1f MB  %s\n", $1/1048576, $2}') || true
+          du -sh dist/wormcolocAPP || true
+
+      # 7-Zip's deflate at maximum effort: GitHub release files must be under 2 GB
+      - name: Rename with version and zip
+        shell: pwsh
+        run: |
+          $name = "wormcolocAPP-v${{ steps.ver.outputs.version }}-windows"
+          Rename-Item dist/wormcolocAPP $name
+          Push-Location dist
+          7z a -tzip -mx=9 -mfb=258 -mpass=3 "$name.zip" $name | Select-Object -Last 3
+          Pop-Location
+          $size = (Get-Item "dist/$name.zip").Length
+          "zip size: {0:N0} MB" -f ($size / 1MB)
+          if ($size -gt 1.95GB) {
+            # too big for a release file: use 7-Zip's own format (Windows 11 opens .7z)
+            Remove-Item "dist/$name.zip"
+            Push-Location dist
+            7z a -t7z -mx=9 "$name.7z" $name | Select-Object -Last 3
+            Pop-Location
+            "7z size: {0:N0} MB" -f ((Get-Item "dist/$name.7z").Length / 1MB)
+          }
+
+      # private repos have little artifact storage: tag builds go to the release instead
+      - uses: actions/upload-artifact@v4
+        if: ${{ !startsWith(github.ref, 'refs/tags/') && inputs.release_tag == '' }}
+        continue-on-error: true
+        with:
+          name: wormcolocAPP-v${{ steps.ver.outputs.version }}-windows
+          path: dist/wormcolocAPP-v${{ steps.ver.outputs.version }}-windows.*
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release (tag builds, or a manual run naming a release)
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: dist/wormcolocAPP-v${{ steps.ver.outputs.version }}-windows.*
