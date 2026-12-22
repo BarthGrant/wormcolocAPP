@@ -32,7 +32,8 @@ def methods_text(params, rows: list, psf_desc: str, excluded: "list | None" = No
     stacks = (f"z-stacks ({nz} slices, {dz} µm apart)" if nz not in ("1", "?") else "single optical sections")
     s.append(f"Two-channel images ({n1} and {n2}) were acquired as {stacks} with {px} µm pixels "
              f"[microscope, objective, camera and exposures to be added].")
-    if params.deconvolve:
+    n_dec = sum(1 for r in rows if str(r.get("ch1_deconvolution", "none")) not in ("none", ""))
+    if params.deconvolve and n_dec:
         dev = Counter(str(r.get("ch1_decon_device", "")).split(" (")[0] for r in rows if r.get("ch1_decon_device"))
         optics = (f"NA {params.na:g} objective, immersion refractive index {params.n_immersion:g}"
                   + (f", spinning-disk pinholes of {params.pinhole_um:g} µm at "
@@ -52,10 +53,14 @@ def methods_text(params, rows: list, psf_desc: str, excluded: "list | None" = No
                  + ("" if params.noise == "none" else
                     f" and total-variation regularisation ('{params.noise}' noise setting)")
                  + f", using {psf}"
-                 + (f" (computed on {', '.join(k for k in dev if k)})" if any(dev) else "") + ".")
+                 + (f" (computed on {', '.join(k for k in dev if k)})" if any(dev) else "") + "."
+                 + (f" {n - n_dec} single-plane images were not deconvolved." if n_dec < n else ""))
+    elif rows:
+        s.append("The images were not deconvolved (camera background subtracted).")
     where = {"stack": "every voxel of the " + ("deconvolved " if params.deconvolve else "") + "z-stacks",
              "slice": "a single optical section chosen for each image (by default the sharpest)",
-             "max": "maximum-intensity projections"}.get(params.z_projection, params.z_projection)
+             "max": "maximum-intensity projections",
+             "plane": "the single optical sections as acquired"}.get(params.z_projection, params.z_projection)
     s.append(f"Colocalization was measured on {where}, within a region outlined by hand in "
              f"each image" + (" and applied to every slice" if params.z_projection == "stack" else "")
              + ".")

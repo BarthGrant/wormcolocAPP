@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as _dt
 import os
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -388,9 +389,21 @@ def prepare_unit(unit: Unit, params: Params, psfs, on_warning=None,
     stem = stem or unit_stem(unit)
     if not isinstance(psfs, (tuple, list)):
         psfs = (psfs, psfs)
+    # single-plane images (one optical section per file) are measured as they are:
+    # deconvolution needs a z-stack
+    nz_file = [int(getattr(unit.channels[n], "n_z", 0) or 0) for n in (n1, n2)]
+    single = all(z == 1 for z in nz_file)
+    if params.z_projection == "plane" and not single:
+        raise ValueError(f"{label} is a stack of {max(nz_file)} slices; 'single-plane images' "
+                         f"needs one slice per file (or choose 'one slice of each stack')")
+    if single and params.deconvolve and params.z_projection != "plane":
+        warn(f"{label}: single-plane image, measured without deconvolution")
     chans = []
     for k, (name, pp) in enumerate(((n1, psfs[0]), (n2, psfs[1]))):
-        chans.append(_deconvolve_channel(unit, name, params.for_channel(k + 1), pp, label,
+        pk = params.for_channel(k + 1)
+        if single:
+            pk = replace(pk, deconvolve=False)
+        chans.append(_deconvolve_channel(unit, name, pk, pp, label,
                                          warn, progress, decon_dir, stem))
     c1, c2 = chans
     if c1["data"].shape != c2["data"].shape:
@@ -411,6 +424,8 @@ def prepare_unit(unit: Unit, params: Params, psfs, on_warning=None,
     acq = SimpleNamespace(pixel_size_nm=px * 1000.0, z_step_um=dz, n_z=nz, bands=[],
                           bit_depth=[c["bits"] for c in chans if c["bits"]])
     mode = params.z_projection if params.z_projection in ("stack", "slice", "max") else "stack"
+    if nz == 1:
+        mode = "plane"
     z0 = None
     if mode == "slice" and nz > 1:
         from .checks import sharpest_slice
@@ -688,6 +703,7 @@ def finish_image(prep: dict, params: Params, roi_mask: "np.ndarray | None" = Non
     vol = px_um2 * (float(acq.z_step_um or 0) if three_d else 1.0)
     row = {"file": prep["label"], "path": prep["path"], "channel1": n1, "channel2": n2,
            "measured_on": ("every slice (3-D)" if three_d else
+                           "single-plane image" if prep.get("mode") == "plane" else
                            f"slice {prep['z'] + 1}" if prep.get("z") is not None else
                            "maximum projection"),
            "roi_area_um2": float(outline.sum() * px_um2),

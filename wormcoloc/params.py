@@ -79,7 +79,8 @@ class Params:
     blind_review: bool = False        # review in shuffled order without condition or file names
     z_projection: str = "stack"       # what colocalization is measured on: 'stack' (every
                                       # slice, in 3-D), 'slice' (one slice, chosen for each
-                                      # image) or 'max' (maximum projection)
+                                      # image), 'max' (maximum projection) or 'plane'
+                                      # (single-plane images, never deconvolved)
     # gut granules (DAPI channel)
     granule_k_sigma: float = 3.0
     granule_dilate_um: float = 0.3
